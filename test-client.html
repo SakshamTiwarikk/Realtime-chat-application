@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Real-Time Chat Test Client</title>
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        font-family: Arial, sans-serif;
+        background: #f0f2f5;
+        padding: 20px;
+      }
+      .container {
+        max-width: 800px;
+        margin: 0 auto;
+        background: white;
+        border-radius: 10px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+        overflow: hidden;
+      }
+      .header {
+        background: #4a90e2;
+        color: white;
+        padding: 20px;
+        text-align: center;
+      }
+      .auth-section {
+        padding: 20px;
+        border-bottom: 1px solid #eee;
+      }
+      .auth-section input {
+        width: 300px;
+        padding: 10px;
+        margin-right: 10px;
+        border: 1px solid #ddd;
+        border-radius: 5px;
+      }
+      .auth-section button {
+        padding: 10px 20px;
+        background: #4a90e2;
+        color: white;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      .auth-section button:hover {
+        background: #357abd;
+      }
+      .status {
+        padding: 10px 20px;
+        background: #f8f9fa;
+        border-bottom: 1px solid #eee;
+        font-size: 14px;
+      }
+      .status.connected {
+        background: #d4edda;
+        color: #155724;
+      }
+      .status.disconnected {
+        background: #f8d7da;
+        color: #721c24;
+      }
+      .chat-section {
+        padding: 20px;
+        display: none;
+      }
+      .chat-section.active {
+        display: block;
+      }
+      .messages {
+        height: 400px;
+        overflow-y: auto;
+        border: 1px solid #ddd;
+        border-radius: 5px;
+        padding: 15px;
+        margin-bottom: 15px;
+        background: #fafafa;
+      }
+      .message {
+        margin-bottom: 10px;
+        padding: 8px 12px;
+        border-radius: 5px;
+        max-width: 70%;
+      }
+      .message.sent {
+        background: #4a90e2;
+        color: white;
+        margin-left: auto;
+      }
+      .message.received {
+        background: #e9ecef;
+      }
+      .message-meta {
+        font-size: 11px;
+        opacity: 0.7;
+        margin-top: 3px;
+      }
+      .input-section {
+        display: flex;
+        gap: 10px;
+      }
+      .input-section input {
+        flex: 1;
+        padding: 10px;
+        border: 1px solid #ddd;
+        border-radius: 5px;
+      }
+      .input-section button {
+        padding: 10px 20px;
+        background: #28a745;
+        color: white;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      .input-section button:hover {
+        background: #218838;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <h1>Real-Time Chat Test Client</h1>
+      </div>
+
+      <div class="auth-section" id="authSection">
+        <h3>Connect to Server</h3>
+        <p style="margin: 10px 0; font-size: 14px; color: #666">
+          First, register/login via API to get JWT token, then paste it below.
+        </p>
+        <div style="margin-top: 15px">
+          <input type="text" id="tokenInput" placeholder="Enter JWT token" />
+          <button onclick="connect()">Connect</button>
+        </div>
+      </div>
+
+      <div class="status" id="status">Status: Disconnected</div>
+
+      <div class="chat-section" id="chatSection">
+        <h3>Chat</h3>
+        <div style="margin: 10px 0">
+          <label>Receiver User ID: </label>
+          <input
+            type="number"
+            id="receiverId"
+            placeholder="Enter user ID"
+            style="width: 150px; padding: 5px"
+          />
+        </div>
+
+        <div class="messages" id="messages"></div>
+
+        <div class="input-section">
+          <input
+            type="text"
+            id="messageInput"
+            placeholder="Type your message..."
+            onkeypress="handleKeyPress(event)"
+          />
+          <button onclick="sendMessage()">Send</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      let socket;
+      let currentUserId;
+      let currentUsername;
+
+      function connect() {
+        const token = document.getElementById("tokenInput").value.trim();
+
+        if (!token) {
+          alert("Please enter a JWT token");
+          return;
+        }
+
+        socket = io("http://localhost:3000", {
+          auth: { token },
+        });
+
+        socket.on("connect", () => {
+          updateStatus("Connecting...", "connecting");
+        });
+
+        socket.on("authenticated", (data) => {
+          currentUserId = data.userId;
+          currentUsername = data.username;
+          updateStatus(
+            `Connected as ${data.username} (ID: ${data.userId})`,
+            "connected"
+          );
+          document.getElementById("authSection").style.display = "none";
+          document.getElementById("chatSection").classList.add("active");
+          addSystemMessage(`Connected as ${data.username}`);
+        });
+
+        socket.on("private_message", (data) => {
+          addMessage(data.message, "received", data.senderUsername);
+        });
+
+        socket.on("user_status", (data) => {
+          addSystemMessage(
+            `${data.username} is now ${data.isOnline ? "online" : "offline"}`
+          );
+        });
+
+        socket.on("user_typing", (data) => {
+          if (data.isTyping) {
+            addSystemMessage(`${data.username} is typing...`);
+          }
+        });
+
+        socket.on("message_sent", (data) => {
+          console.log("Message sent successfully:", data);
+        });
+
+        socket.on("messages_read", (data) => {
+          addSystemMessage(`User ${data.userId} read ${data.count} message(s)`);
+        });
+
+        socket.on("error", (error) => {
+          alert("Error: " + error.message);
+          updateStatus("Error: " + error.message, "disconnected");
+        });
+
+        socket.on("disconnect", () => {
+          updateStatus("Disconnected", "disconnected");
+          addSystemMessage("Disconnected from server");
+        });
+
+        socket.on("connect_error", (error) => {
+          updateStatus("Connection failed: " + error.message, "disconnected");
+          alert("Connection failed: " + error.message);
+        });
+      }
+
+      function sendMessage() {
+        const receiverId = parseInt(
+          document.getElementById("receiverId").value
+        );
+        const message = document.getElementById("messageInput").value.trim();
+
+        if (!receiverId || isNaN(receiverId)) {
+          alert("Please enter a valid receiver user ID");
+          return;
+        }
+
+        if (!message) {
+          alert("Please enter a message");
+          return;
+        }
+
+        socket.emit("private_message", { receiverId, message });
+        addMessage(message, "sent", "You");
+        document.getElementById("messageInput").value = "";
+      }
+
+      function handleKeyPress(event) {
+        if (event.key === "Enter") {
+          sendMessage();
+        }
+      }
+
+      function addMessage(text, type, sender) {
+        const messagesDiv = document.getElementById("messages");
+        const messageDiv = document.createElement("div");
+        messageDiv.className = `message ${type}`;
+
+        const time = new Date().toLocaleTimeString();
+        messageDiv.innerHTML = `
+        <div><strong>${sender}:</strong> ${text}</div>
+        <div class="message-meta">${time}</div>
+      `;
+
+        messagesDiv.appendChild(messageDiv);
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+      }
+
+      function addSystemMessage(text) {
+        const messagesDiv = document.getElementById("messages");
+        const messageDiv = document.createElement("div");
+        messageDiv.style.cssText =
+          "text-align: center; color: #666; font-size: 12px; margin: 10px 0; font-style: italic;";
+        messageDiv.textContent = text;
+        messagesDiv.appendChild(messageDiv);
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+      }
+
+      function updateStatus(text, state) {
+        const statusDiv = document.getElementById("status");
+        statusDiv.textContent = "Status: " + text;
+        statusDiv.className = "status " + state;
+      }
+    </script>
+  </body>
+</html>
